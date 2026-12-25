@@ -1,0 +1,840 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ทรงกลมท้องฟ้า AR + รีโมตท่ามือ</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: JetBrains Mono & Noto Sans Thai -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+Thai:wght@400;600;700&display=swap" rel="stylesheet" />
+  <!-- Three.js r128 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <!-- MediaPipe Hands (pinned stable version to prevent packed_assets_loader onprogress error) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1646424915/hands.js" crossorigin="anonymous"></script>
+
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #060918;
+      color: #e2e8f0;
+      font-family: 'Noto Sans Thai', 'JetBrains Mono', system-ui, sans-serif;
+      touch-action: none;
+      user-select: none;
+    }
+    .mono { font-family: 'JetBrains Mono', 'Noto Sans Thai', monospace; }
+
+    /* Live Camera Background */
+    #video-bg {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 0;
+      background: radial-gradient(circle at 50% 35%, #101b3d 0%, #060918 75%);
+    }
+
+    /* Transparent 3D Three.js Overlay */
+    #gl-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      pointer-events: auto;
+      cursor: grab;
+    }
+    #gl-canvas:active { cursor: grabbing; }
+
+    /* MediaPipe Hand Skeleton / Fingertip Overlay */
+    #hand-overlay {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    .mirror { transform: scaleX(-1); }
+
+    /* Dark-mode scientific glassmorphism */
+    .glass {
+      background: rgba(6, 9, 24, 0.72);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+    }
+
+    /* Recording pulse animation */
+    @keyframes pulse-rec {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(1.18); }
+    }
+    .rec-dot { animation: pulse-rec 1s infinite; }
+
+    /* Centered SVG gesture progress ring */
+    #gesture-ring {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 25;
+      pointer-events: none;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Live Camera Feed (Starry fallback gradient if camera is unavailable) -->
+  <video id="video-bg" autoplay playsinline muted></video>
+
+  <!-- Transparent 3D Celestial Sphere Canvas -->
+  <canvas id="gl-canvas"></canvas>
+
+  <!-- MediaPipe Hand Tracking Feedback Overlay -->
+  <canvas id="hand-overlay"></canvas>
+
+  <!-- Centered Circular SVG Progress Ring for Gesture Hold -->
+  <div id="gesture-ring" class="flex flex-col items-center gap-2">
+    <svg width="96" height="96" viewBox="0 0 100 100">
+      <circle cx="50" cy="50" r="42" stroke="rgba(255,255,255,0.22)" stroke-width="8" fill="rgba(6,9,24,0.68)" />
+      <circle id="ring-progress" cx="50" cy="50" r="42" stroke="#38bdf8" stroke-width="8" fill="none"
+        stroke-linecap="round" stroke-dasharray="264" stroke-dashoffset="264" transform="rotate(-90 50 50)" />
+    </svg>
+    <div id="ring-label" class="glass px-3 py-1 rounded-full text-xs font-semibold text-sky-300 shadow-lg"></div>
+  </div>
+
+  <!-- Top HUD -->
+  <header class="fixed top-3 left-3 right-3 z-20 flex items-start justify-between gap-2 pointer-events-none">
+    <!-- Mission Badge, Title & Live Readout -->
+    <div class="glass px-3 py-2 rounded-xl pointer-events-auto shadow-lg">
+      <div id="mission-badge" class="text-[11px] text-sky-400 font-semibold tracking-wide mono">MISSION 1 / 3</div>
+      <div id="mission-title" class="text-sm font-bold text-white leading-tight">ระบบพิกัดขอบฟ้า (Az / Alt)</div>
+      <div id="mission-readout" class="text-[11px] text-slate-300 mono mt-0.5">Az: 135° | Alt: 40°</div>
+    </div>
+
+    <!-- Right Controls: REC Timer, Gesture Toggle & Camera Flip -->
+    <div class="flex flex-col items-end gap-1.5 pointer-events-auto">
+      <div id="rec-indicator" class="hidden items-center gap-1.5 bg-red-600/90 px-2.5 py-1 rounded-full text-xs font-bold mono shadow-lg">
+        <span class="w-2 h-2 rounded-full bg-white rec-dot"></span>
+        <span id="rec-timer">00:00</span>
+      </div>
+      <div class="flex gap-1.5">
+        <button id="btn-gesture" class="glass px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-emerald-300 border-emerald-400/50 hover:bg-emerald-500/10 transition">
+          ✋ รีโมต: เปิด
+        </button>
+        <button id="btn-cam" class="glass px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-sky-200 hover:bg-sky-500/10 transition">
+          🔄 กล้อง
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Compact Gesture Legend Pill -->
+  <div id="gesture-legend" class="fixed top-20 left-3 z-20 glass px-2.5 py-1.5 rounded-lg text-[10px] text-slate-200 leading-relaxed pointer-events-none shadow-md">
+    <div>☝️ / ✋ ค้าง 1.0 วิ: <b class="text-red-300">REC / STOP</b></div>
+    <div>✌️ ค้าง 0.8 วิ: <b class="text-sky-300">สลับภารกิจ</b></div>
+    <div>✊ เลื่อนมือ: <b class="text-emerald-300">หมุนทรงกลม 3D</b></div>
+  </div>
+
+  <!-- Bottom Controls & Mission Drawer -->
+  <footer class="fixed bottom-4 left-3 right-3 z-20 flex flex-col gap-2">
+    <!-- Collapsible Mission Drawer -->
+    <div id="drawer" class="glass rounded-2xl p-3 flex flex-col gap-2.5 shadow-2xl max-w-xl w-full mx-auto">
+      <!-- Mission Selector Tabs -->
+      <div class="grid grid-cols-3 gap-1.5">
+        <button data-m="0" class="m-btn bg-sky-500/30 border border-sky-400 text-sky-100 text-[11px] font-semibold py-1.5 rounded-lg transition">1. ขอบฟ้า</button>
+        <button data-m="1" class="m-btn bg-slate-800/70 border border-slate-600 text-slate-300 text-[11px] font-semibold py-1.5 rounded-lg transition">2. ศูนย์สูตร</button>
+        <button data-m="2" class="m-btn bg-slate-800/70 border border-slate-600 text-slate-300 text-[11px] font-semibold py-1.5 rounded-lg transition">3. ทางเดินอาทิตย์</button>
+      </div>
+
+      <!-- Mission 1: Horizontal Coordinates -->
+      <div id="ctrl-m0" class="grid grid-cols-2 gap-3 text-[11px]">
+        <label class="flex flex-col gap-1">
+          <span class="text-slate-300 mono">Azimuth: <b id="val-az" class="text-sky-300">135°</b></span>
+          <input id="in-az" type="range" min="0" max="360" value="135" class="accent-sky-400 w-full" />
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-slate-300 mono">Altitude: <b id="val-alt" class="text-emerald-300">40°</b></span>
+          <input id="in-alt" type="range" min="0" max="90" value="40" class="accent-emerald-400 w-full" />
+        </label>
+      </div>
+
+      <!-- Mission 2: Equatorial Coordinates -->
+      <div id="ctrl-m1" class="hidden grid-cols-2 gap-3 text-[11px]">
+        <label class="flex flex-col gap-1">
+          <span class="text-slate-300 mono">RA (ชม.): <b id="val-ra" class="text-amber-300">6.0h</b></span>
+          <input id="in-ra" type="range" min="0" max="24" step="0.5" value="6" class="accent-amber-400 w-full" />
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-slate-300 mono">Dec (°): <b id="val-dec" class="text-pink-300">+20°</b></span>
+          <input id="in-dec" type="range" min="-90" max="90" value="20" class="accent-pink-400 w-full" />
+        </label>
+      </div>
+
+      <!-- Mission 3: Sun Path Season Selector -->
+      <div id="ctrl-m2" class="hidden grid-cols-3 gap-1.5 text-[11px]">
+        <button data-s="equinox" class="s-btn bg-amber-500/30 border border-amber-400 text-amber-100 py-1.5 rounded-lg transition">วิษุวัต (0°)</button>
+        <button data-s="summer" class="s-btn bg-slate-800/70 border border-slate-600 text-slate-300 py-1.5 rounded-lg transition">ครีษมายัน (+23.5°)</button>
+        <button data-s="winter" class="s-btn bg-slate-800/70 border border-slate-600 text-slate-300 py-1.5 rounded-lg transition">เหมายัน (-23.5°)</button>
+      </div>
+    </div>
+
+    <!-- Main Action Bar -->
+    <div class="flex items-center justify-center gap-3">
+      <button id="btn-toggle-ui" class="glass px-3.5 py-2.5 rounded-full text-xs font-semibold text-slate-200 hover:bg-white/10 transition shadow-lg">
+        ซ่อนแผง
+      </button>
+      <button id="btn-rec" class="w-16 h-16 rounded-full bg-red-600 hover:bg-red-500 border-4 border-white/85 shadow-xl flex items-center justify-center text-white font-bold text-xs mono active:scale-95 transition">
+        REC
+      </button>
+      <button id="btn-reset" class="glass px-3.5 py-2.5 rounded-full text-xs font-semibold text-slate-200 hover:bg-white/10 transition shadow-lg">
+        รีเซ็ตมุม
+      </button>
+    </div>
+  </footer>
+
+  <!-- Video Preview & Download Modal -->
+  <div id="preview-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="glass rounded-2xl p-4 w-full max-w-md flex flex-col gap-3 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <div class="text-sm font-bold text-white">บันทึกวิดีโอสำเร็จ</div>
+        <span class="text-[11px] mono text-sky-300">.webm</span>
+      </div>
+      <video id="preview-video" controls playsinline class="w-full rounded-xl bg-black max-h-80"></video>
+      <div class="flex gap-2">
+        <a id="btn-download" download="astronomy_ar.webm"
+          class="flex-1 text-center bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold py-2.5 rounded-xl text-sm transition">
+          ดาวน์โหลดคลิป
+        </a>
+        <button id="btn-close-modal" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm transition">
+          ปิด
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // ============================================================
+      // 1. STATE
+      // ============================================================
+      let currentMission = 0; // 0: Horizon, 1: Equatorial, 2: Sun Path
+      let facingMode = 'user'; // Default front camera for hand remote
+      let stream = null;
+      let gestureEnabled = true;
+      let az = 135, alt = 40, ra = 6, dec = 20, season = 'equinox';
+
+      // DOM elements
+      const videoEl = document.getElementById('video-bg');
+      const glCanvas = document.getElementById('gl-canvas');
+      const handCanvas = document.getElementById('hand-overlay');
+      const hctx = handCanvas.getContext('2d');
+      const missionBadge = document.getElementById('mission-badge');
+      const missionTitle = document.getElementById('mission-title');
+      const missionReadout = document.getElementById('mission-readout');
+      const gestureRing = document.getElementById('gesture-ring');
+      const ringProgress = document.getElementById('ring-progress');
+      const ringLabel = document.getElementById('ring-label');
+
+      // ============================================================
+      // 2. CAMERA & GRACEFUL STARRY FALLBACK
+      // ============================================================
+      async function startCamera() {
+        if (stream) {
+          stream.getTracks().forEach(t => t.stop());
+          stream = null;
+        }
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          return; // Keep starry-night CSS gradient fallback
+        }
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: true,
+          });
+          videoEl.srcObject = stream;
+          videoEl.classList.toggle('mirror', facingMode === 'user');
+          handCanvas.classList.toggle('mirror', facingMode === 'user');
+        } catch (err) {
+          // Try video-only if mic permission is denied
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+              audio: false,
+            });
+            videoEl.srcObject = stream;
+            videoEl.classList.toggle('mirror', facingMode === 'user');
+            handCanvas.classList.toggle('mirror', facingMode === 'user');
+          } catch (e2) {
+            console.warn('Camera unavailable, using starry-night fallback:', e2);
+          }
+        }
+      }
+
+      document.getElementById('btn-cam').addEventListener('click', () => {
+        facingMode = facingMode === 'user' ? 'environment' : 'user';
+        startCamera();
+      });
+
+      // ============================================================
+      // 3. THREE.JS TRANSPARENT CELESTIAL SPHERE
+      // ============================================================
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 100);
+      camera.position.set(0, 1.4, 5.2);
+      camera.lookAt(0, 0.2, 0);
+
+      const renderer = new THREE.WebGLRenderer({
+        canvas: glCanvas,
+        alpha: true,
+        antialias: true,
+        preserveDrawingBuffer: true, // Needed for composite recording
+      });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+      const sphereGroup = new THREE.Group();
+      scene.add(sphereGroup);
+
+      const R = 1.9;
+
+      // Wireframe celestial sphere
+      sphereGroup.add(new THREE.Mesh(
+        new THREE.SphereGeometry(R, 24, 16),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.16 })
+      ));
+
+      // Horizon disc
+      const horizonDisc = new THREE.Mesh(
+        new THREE.CircleGeometry(R, 64),
+        new THREE.MeshBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.12, side: THREE.DoubleSide })
+      );
+      horizonDisc.rotation.x = -Math.PI / 2;
+      sphereGroup.add(horizonDisc);
+
+      // Horizon ring
+      const horizonRing = new THREE.Mesh(
+        new THREE.RingGeometry(R - 0.03, R + 0.03, 64),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })
+      );
+      horizonRing.rotation.x = -Math.PI / 2;
+      sphereGroup.add(horizonRing);
+
+      // Helper: create crisp 2D canvas sprite label
+      function makeLabel(text, color = '#38bdf8') {
+        const c = document.createElement('canvas');
+        c.width = 128;
+        c.height = 64;
+        const ctx = c.getContext('2d');
+        ctx.font = 'bold 34px "JetBrains Mono", sans-serif';
+        ctx.fillStyle = color;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, 64, 32);
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: new THREE.CanvasTexture(c),
+          transparent: true,
+        }));
+        sp.scale.set(0.65, 0.32, 1);
+        return sp;
+      }
+
+      // Cardinal directions & Zenith sprites
+      const lblN = makeLabel('N', '#f87171'); lblN.position.set(0, 0.15, -R - 0.15);
+      const lblS = makeLabel('S', '#94a3b8'); lblS.position.set(0, 0.15, R + 0.15);
+      const lblE = makeLabel('E', '#fbbf24'); lblE.position.set(R + 0.15, 0.15, 0);
+      const lblW = makeLabel('W', '#94a3b8'); lblW.position.set(-R - 0.15, 0.15, 0);
+      const lblZ = makeLabel('Z', '#4ade80'); lblZ.position.set(0, R + 0.18, 0);
+      sphereGroup.add(lblN, lblS, lblE, lblW, lblZ);
+
+      // Mission groups
+      const gHorizon = new THREE.Group();
+      const gEq = new THREE.Group();
+      const gSun = new THREE.Group();
+      sphereGroup.add(gHorizon, gEq, gSun);
+
+      // Mission 1: Horizontal coordinates (yellow star, ray line, green zenith line)
+      const starMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.11, 20, 20),
+        new THREE.MeshBasicMaterial({ color: 0xfef08a })
+      );
+      gHorizon.add(starMesh);
+
+      const zenithLine = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, R, 0)]),
+        new THREE.LineBasicMaterial({ color: 0x4ade80 })
+      );
+      gHorizon.add(zenithLine);
+
+      const starRay = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 1, 1)]),
+        new THREE.LineBasicMaterial({ color: 0xfacc15 })
+      );
+      gHorizon.add(starRay);
+
+      // Mission 2: Equatorial coordinates (tilted ~14°N plane + pink star)
+      const eqStar = new THREE.Mesh(
+        new THREE.SphereGeometry(0.11, 20, 20),
+        new THREE.MeshBasicMaterial({ color: 0xf472b6 })
+      );
+      gEq.add(eqStar);
+
+      const eqRing = new THREE.Mesh(
+        new THREE.TorusGeometry(R, 0.025, 8, 64),
+        new THREE.MeshBasicMaterial({ color: 0xf472b6, transparent: true, opacity: 0.85 })
+      );
+      eqRing.rotation.x = Math.PI / 2 - THREE.MathUtils.degToRad(14);
+      gEq.add(eqRing);
+
+      // Mission 3: Sun path arc + animated sun ball
+      const sunArcGroup = new THREE.Group();
+      gSun.add(sunArcGroup);
+      const sunBall = new THREE.Mesh(
+        new THREE.SphereGeometry(0.14, 24, 24),
+        new THREE.MeshBasicMaterial({ color: 0xfb923c })
+      );
+      gSun.add(sunBall);
+
+      function updateMissionGeometry() {
+        gHorizon.visible = currentMission === 0;
+        gEq.visible = currentMission === 1;
+        gSun.visible = currentMission === 2;
+
+        // Mission 1: Az / Alt
+        const azR = THREE.MathUtils.degToRad(az);
+        const altR = THREE.MathUtils.degToRad(alt);
+        const x = R * Math.cos(altR) * Math.sin(azR);
+        const y = R * Math.sin(altR);
+        const z = -R * Math.cos(altR) * Math.cos(azR);
+        starMesh.position.set(x, y, z);
+        starRay.geometry.setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(x, y, z)]);
+
+        // Mission 2: RA / Dec
+        const raR = THREE.MathUtils.degToRad(ra * 15);
+        const decR = THREE.MathUtils.degToRad(dec);
+        const ex = R * Math.cos(decR) * Math.cos(raR);
+        const ey = R * Math.sin(decR);
+        const ez = R * Math.cos(decR) * Math.sin(raR);
+        eqStar.position.set(ex, ey, ez);
+
+        // Mission 3: Solar Arc
+        while (sunArcGroup.children.length > 0) {
+          const obj = sunArcGroup.children.pop();
+          if (obj.geometry) obj.geometry.dispose();
+          if (obj.material) obj.material.dispose();
+        }
+        const tiltShift = season === 'summer' ? 0.55 : season === 'winter' ? -0.55 : 0;
+        const pts = [];
+        for (let i = 0; i <= 48; i++) {
+          const a = (i / 48) * Math.PI;
+          pts.push(new THREE.Vector3(
+            Math.cos(a) * R,
+            Math.sin(a) * (R * 0.92),
+            tiltShift - Math.sin(a) * 0.35
+          ));
+        }
+        const arcColor = season === 'summer' ? 0xfb923c : season === 'winter' ? 0x60a5fa : 0xfacc15;
+        sunArcGroup.add(new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(pts),
+          new THREE.LineBasicMaterial({ color: arcColor })
+        ));
+
+        // HUD text
+        const names = [
+          'ระบบพิกัดขอบฟ้า (Az / Alt)',
+          'ระบบพิกัดศูนย์สูตร (RA / Dec)',
+          'เส้นทางการขึ้น-ตกดวงอาทิตย์',
+        ];
+        missionBadge.textContent = `MISSION ${currentMission + 1} / 3`;
+        missionTitle.textContent = names[currentMission];
+        if (currentMission === 0) {
+          missionReadout.textContent = `Az: ${az}° | Alt: ${alt}°`;
+        } else if (currentMission === 1) {
+          missionReadout.textContent = `RA: ${ra.toFixed(1)}h | Dec: ${dec >= 0 ? '+' : ''}${dec}°`;
+        } else {
+          const sTxt = season === 'summer' ? 'ครีษมายัน (+23.5°)' : season === 'winter' ? 'เหมายัน (-23.5°)' : 'วิษุวัต (0°)';
+          missionReadout.textContent = `ละติจูด ~14°N | ${sTxt}`;
+        }
+      }
+
+      function setMission(m) {
+        currentMission = (m + 3) % 3;
+        document.querySelectorAll('.m-btn').forEach((b, i) => {
+          b.className = i === currentMission
+            ? 'm-btn bg-sky-500/30 border border-sky-400 text-sky-100 text-[11px] font-semibold py-1.5 rounded-lg transition'
+            : 'm-btn bg-slate-800/70 border border-slate-600 text-slate-300 text-[11px] font-semibold py-1.5 rounded-lg transition';
+        });
+        document.getElementById('ctrl-m0').classList.toggle('hidden', currentMission !== 0);
+        document.getElementById('ctrl-m0').classList.toggle('grid', currentMission === 0);
+        document.getElementById('ctrl-m1').classList.toggle('hidden', currentMission !== 1);
+        document.getElementById('ctrl-m1').classList.toggle('grid', currentMission === 1);
+        document.getElementById('ctrl-m2').classList.toggle('hidden', currentMission !== 2);
+        document.getElementById('ctrl-m2').classList.toggle('grid', currentMission === 2);
+        updateMissionGeometry();
+      }
+
+      // Wire up UI controls
+      document.querySelectorAll('.m-btn').forEach(btn => {
+        btn.addEventListener('click', () => setMission(Number(btn.dataset.m)));
+      });
+      document.getElementById('in-az').addEventListener('input', e => {
+        az = Number(e.target.value);
+        document.getElementById('val-az').textContent = `${az}°`;
+        updateMissionGeometry();
+      });
+      document.getElementById('in-alt').addEventListener('input', e => {
+        alt = Number(e.target.value);
+        document.getElementById('val-alt').textContent = `${alt}°`;
+        updateMissionGeometry();
+      });
+      document.getElementById('in-ra').addEventListener('input', e => {
+        ra = Number(e.target.value);
+        document.getElementById('val-ra').textContent = `${ra.toFixed(1)}h`;
+        updateMissionGeometry();
+      });
+      document.getElementById('in-dec').addEventListener('input', e => {
+        dec = Number(e.target.value);
+        document.getElementById('val-dec').textContent = `${dec >= 0 ? '+' : ''}${dec}°`;
+        updateMissionGeometry();
+      });
+      document.querySelectorAll('.s-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          season = btn.dataset.s;
+          document.querySelectorAll('.s-btn').forEach(x => {
+            x.className = x === btn
+              ? 's-btn bg-amber-500/30 border border-amber-400 text-amber-100 py-1.5 rounded-lg transition'
+              : 's-btn bg-slate-800/70 border border-slate-600 text-slate-300 py-1.5 rounded-lg transition';
+          });
+          updateMissionGeometry();
+        });
+      });
+
+      // Touch drag to rotate 3D sphere
+      let dragging = false, lastX = 0, lastY = 0;
+      glCanvas.addEventListener('pointerdown', e => {
+        dragging = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
+      });
+      window.addEventListener('pointermove', e => {
+        if (!dragging) return;
+        sphereGroup.rotation.y += (e.clientX - lastX) * 0.008;
+        sphereGroup.rotation.x += (e.clientY - lastY) * 0.008;
+        lastX = e.clientX;
+        lastY = e.clientY;
+      });
+      window.addEventListener('pointerup', () => { dragging = false; });
+
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        sphereGroup.rotation.set(0, 0, 0);
+      });
+      document.getElementById('btn-toggle-ui').addEventListener('click', () => {
+        const d = document.getElementById('drawer');
+        const hidden = d.classList.toggle('hidden');
+        document.getElementById('btn-toggle-ui').textContent = hidden ? 'แสดงแผง' : 'ซ่อนแผง';
+      });
+
+      // ============================================================
+      // 4. COMPOSITE VIDEO RECORDER (Camera + 3D + Audio + Watermark)
+      // ============================================================
+      let mediaRecorder = null;
+      let recordedChunks = [];
+      let isRecording = false;
+      let recStart = 0;
+      let recTimerInt = null;
+
+      const compCanvas = document.createElement('canvas');
+      const cctx = compCanvas.getContext('2d');
+
+      function getSupportedMime() {
+        const types = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+        for (const t of types) {
+          if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t)) return t;
+        }
+        return '';
+      }
+
+      function toggleRecording() {
+        if (!isRecording) startRecording();
+        else stopRecording();
+      }
+
+      function startRecording() {
+        compCanvas.width = 720;
+        compCanvas.height = 1280;
+        const compStream = compCanvas.captureStream(30);
+        if (stream) {
+          const audioTrack = stream.getAudioTracks()[0];
+          if (audioTrack) compStream.addTrack(audioTrack);
+        }
+        recordedChunks = [];
+        const mimeType = getSupportedMime();
+        try {
+          mediaRecorder = new MediaRecorder(compStream, mimeType ? { mimeType } : undefined);
+        } catch (err) {
+          console.warn('MediaRecorder error:', err);
+          return;
+        }
+
+        mediaRecorder.ondataavailable = e => {
+          if (e.data && e.data.size > 0) recordedChunks.push(e.data);
+        };
+        mediaRecorder.onstop = () => {
+          const blob = new Blob(recordedChunks, { type: mimeType || 'video/webm' });
+          const url = URL.createObjectURL(blob);
+          document.getElementById('preview-video').src = url;
+          document.getElementById('btn-download').href = url;
+          document.getElementById('preview-modal').classList.remove('hidden');
+        };
+
+        mediaRecorder.start(250);
+        isRecording = true;
+        recStart = Date.now();
+        document.getElementById('rec-indicator').classList.remove('hidden');
+        document.getElementById('rec-indicator').classList.add('flex');
+        document.getElementById('btn-rec').textContent = 'STOP';
+        recTimerInt = setInterval(() => {
+          const sec = Math.floor((Date.now() - recStart) / 1000);
+          const m = String(Math.floor(sec / 60)).padStart(2, '0');
+          const s = String(sec % 60).padStart(2, '0');
+          document.getElementById('rec-timer').textContent = `${m}:${s}`;
+        }, 500);
+      }
+
+      function stopRecording() {
+        if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+        isRecording = false;
+        clearInterval(recTimerInt);
+        document.getElementById('rec-indicator').classList.add('hidden');
+        document.getElementById('rec-indicator').classList.remove('flex');
+        document.getElementById('btn-rec').textContent = 'REC';
+      }
+
+      document.getElementById('btn-rec').addEventListener('click', toggleRecording);
+      document.getElementById('btn-close-modal').addEventListener('click', () => {
+        document.getElementById('preview-modal').classList.add('hidden');
+        document.getElementById('preview-video').pause();
+      });
+
+      // ============================================================
+      // 5. MEDIAPIPE HANDS GESTURE REMOTE
+      // ============================================================
+      let hands = null;
+      let isProcessingHand = false;
+      try {
+        if (typeof Hands !== 'undefined') {
+          hands = new Hands({
+            locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1646424915/${file}`,
+          });
+          hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 0, // fast for mobile
+            minDetectionConfidence: 0.65,
+            minTrackingConfidence: 0.6,
+          });
+        }
+      } catch (err) {
+        console.warn('MediaPipe Hands init skipped:', err);
+      }
+
+      let holdAction = null;
+      let holdStart = 0;
+      let cooldownUntil = 0;
+      let prevFist = null;
+
+      function isFingerExtended(lm, tip, pip) {
+        return lm[tip].y < lm[pip].y;
+      }
+
+      if (hands) {
+        hands.onResults(res => {
+          handCanvas.width = window.innerWidth;
+          handCanvas.height = window.innerHeight;
+          hctx.clearRect(0, 0, handCanvas.width, handCanvas.height);
+
+          if (!gestureEnabled || !res.multiHandLandmarks || res.multiHandLandmarks.length === 0) {
+            gestureRing.style.display = 'none';
+            holdAction = null;
+            prevFist = null;
+            return;
+          }
+
+          const lm = res.multiHandLandmarks[0];
+          // Draw fingertip dots
+          hctx.fillStyle = 'rgba(56, 189, 248, 0.85)';
+          [4, 8, 12, 16, 20].forEach(i => {
+            hctx.beginPath();
+            hctx.arc(lm[i].x * handCanvas.width, lm[i].y * handCanvas.height, 6, 0, Math.PI * 2);
+            hctx.fill();
+          });
+
+          const idx = isFingerExtended(lm, 8, 6);
+          const mid = isFingerExtended(lm, 12, 10);
+          const ring = isFingerExtended(lm, 16, 14);
+          const pinky = isFingerExtended(lm, 20, 18);
+          const count = (idx ? 1 : 0) + (mid ? 1 : 0) + (ring ? 1 : 0) + (pinky ? 1 : 0);
+
+          const now = Date.now();
+
+          // Closed fist -> Rotate 3D sphere
+          if (count === 0) {
+            gestureRing.style.display = 'none';
+            holdAction = null;
+            const cx = lm[9].x;
+            const cy = lm[9].y;
+            if (prevFist) {
+              const dx = (cx - prevFist.x) * (facingMode === 'user' ? -1 : 1);
+              const dy = cy - prevFist.y;
+              sphereGroup.rotation.y += dx * 6.0;
+              sphereGroup.rotation.x += dy * 4.5;
+            }
+            prevFist = { x: cx, y: cy };
+            return;
+          } else {
+            prevFist = null;
+          }
+
+          if (now < cooldownUntil) {
+            gestureRing.style.display = 'none';
+            return;
+          }
+
+          let action = null;
+          let duration = 1000;
+          let label = '';
+
+          if (idx && mid && !ring && !pinky) {
+            action = 'MISSION';
+            duration = 800;
+            label = '✌️ สลับภารกิจ';
+          } else if (count >= 4 || (idx && !mid && !ring && !pinky)) {
+            action = 'REC';
+            duration = 1000;
+            label = isRecording ? 'หยุดอัดวิดีโอ' : 'เริ่มอัดวิดีโอ';
+          }
+
+          if (!action) {
+            gestureRing.style.display = 'none';
+            holdAction = null;
+            return;
+          }
+
+          if (holdAction !== action) {
+            holdAction = action;
+            holdStart = now;
+          }
+
+          const progress = Math.min(1, (now - holdStart) / duration);
+          gestureRing.style.display = 'flex';
+          ringLabel.textContent = label;
+          ringProgress.style.strokeDashoffset = String(264 * (1 - progress));
+          ringProgress.setAttribute('stroke', action === 'REC' ? '#ef4444' : '#38bdf8');
+
+          if (progress >= 1) {
+            if (action === 'REC') toggleRecording();
+            if (action === 'MISSION') setMission(currentMission + 1);
+            cooldownUntil = now + 1500;
+            holdAction = null;
+            gestureRing.style.display = 'none';
+          }
+        });
+      }
+
+      document.getElementById('btn-gesture').addEventListener('click', () => {
+        gestureEnabled = !gestureEnabled;
+        const btn = document.getElementById('btn-gesture');
+        btn.textContent = gestureEnabled ? '✋ รีโมต: เปิด' : '✋ รีโมต: ปิด';
+        btn.className = gestureEnabled
+          ? 'glass px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-emerald-300 border-emerald-400/50 hover:bg-emerald-500/10 transition'
+          : 'glass px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-400 border-slate-600/50 hover:bg-white/5 transition';
+        document.getElementById('gesture-legend').classList.toggle('hidden', !gestureEnabled);
+      });
+
+      // ============================================================
+      // 6. ANIMATION LOOP & RESIZE
+      // ============================================================
+      let lastHandTime = 0;
+      let sunAngle = 0;
+
+      function animate(t) {
+        requestAnimationFrame(animate);
+
+        // Animate Sun ball along current solar arc
+        sunAngle = (sunAngle + 0.008) % Math.PI;
+        const tiltShift = season === 'summer' ? 0.55 : season === 'winter' ? -0.55 : 0;
+        sunBall.position.set(
+          Math.cos(sunAngle) * R,
+          Math.sin(sunAngle) * (R * 0.92),
+          tiltShift - Math.sin(sunAngle) * 0.35
+        );
+
+        renderer.render(scene, camera);
+
+        // Throttle hand tracking to ~10 fps and prevent overlapping send() calls
+        if (hands && gestureEnabled && !isProcessingHand && videoEl.readyState >= 2 && t - lastHandTime > 100) {
+          lastHandTime = t;
+          isProcessingHand = true;
+          hands.send({ image: videoEl })
+            .catch(() => {})
+            .finally(() => { isProcessingHand = false; });
+        }
+
+        // Composite frame for video recording
+        if (isRecording) {
+          const w = compCanvas.width;
+          const h = compCanvas.height;
+          cctx.fillStyle = '#060918';
+          cctx.fillRect(0, 0, w, h);
+
+          if (videoEl.readyState >= 2) {
+            cctx.save();
+            if (facingMode === 'user') {
+              cctx.translate(w, 0);
+              cctx.scale(-1, 1);
+            }
+            cctx.drawImage(videoEl, 0, 0, w, h);
+            cctx.restore();
+          }
+
+          cctx.drawImage(glCanvas, 0, 0, w, h);
+
+          // HUD Watermark
+          cctx.fillStyle = 'rgba(6, 9, 24, 0.72)';
+          cctx.fillRect(20, 20, 420, 68);
+          cctx.fillStyle = '#38bdf8';
+          cctx.font = 'bold 20px "JetBrains Mono", sans-serif';
+          cctx.fillText(`${missionBadge.textContent} | ${missionReadout.textContent}`, 34, 48);
+          cctx.fillStyle = '#ffffff';
+          cctx.font = 'bold 22px "Noto Sans Thai", sans-serif';
+          cctx.fillText(missionTitle.textContent, 34, 76);
+        }
+      }
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      window.onload = function () {
+        setMission(0);
+        startCamera();
+        requestAnimationFrame(animate);
+      };
+    })();
+  </script>
+</body>
+</html>
