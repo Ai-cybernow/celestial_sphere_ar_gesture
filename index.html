@@ -145,6 +145,20 @@
     <div>☝️ / ✋ ค้าง 1.0 วิ: <b class="text-red-300">REC / STOP</b></div>
     <div>✌️ ค้าง 0.8 วิ: <b class="text-sky-300">สลับภารกิจ</b></div>
     <div>✊ เลื่อนมือ: <b class="text-emerald-300">หมุนทรงกลม 3D</b></div>
+    <div>👌 จีบนิ้วเลื่อน: <b class="text-amber-300">ปรับค่ามุม / ฤดู</b></div>
+    <div>👐 2 มือห่าง/ชิด: <b class="text-pink-300">ซูมเข้า-ออก</b></div>
+  </div>
+
+  <!-- Active Random Question Prompt Card -->
+  <div id="question-card" class="hidden fixed top-44 left-3 right-3 z-20 max-w-md pointer-events-auto">
+    <div class="glass border-amber-400/50 bg-slate-950/80 rounded-xl p-2.5 shadow-xl flex items-start gap-2">
+      <span class="text-base leading-none mt-0.5">🎯</span>
+      <div class="flex-1 min-w-0">
+        <div class="text-[10px] font-semibold text-amber-300 mono uppercase">โจทย์ท้าทาย (ตอบในคลิป)</div>
+        <div id="question-text" class="text-xs text-white leading-snug mt-0.5">กดปุ่ม "🎲 สุ่มโจทย์" เพื่อเริ่มคำถาม</div>
+      </div>
+      <button id="btn-close-q" class="text-slate-400 hover:text-white text-xs px-1">✕</button>
+    </div>
   </div>
 
   <!-- Bottom Controls & Mission Drawer -->
@@ -191,14 +205,17 @@
     </div>
 
     <!-- Main Action Bar -->
-    <div class="flex items-center justify-center gap-3">
-      <button id="btn-toggle-ui" class="glass px-3.5 py-2.5 rounded-full text-xs font-semibold text-slate-200 hover:bg-white/10 transition shadow-lg">
+    <div class="flex items-center justify-center gap-2.5 flex-wrap">
+      <button id="btn-toggle-ui" class="glass px-3 py-2.5 rounded-full text-xs font-semibold text-slate-200 hover:bg-white/10 transition shadow-lg">
         ซ่อนแผง
+      </button>
+      <button id="btn-random-q" class="glass border-amber-400/60 bg-amber-500/20 px-3 py-2.5 rounded-full text-xs font-bold text-amber-200 hover:bg-amber-500/30 transition shadow-lg">
+        🎲 สุ่มโจทย์
       </button>
       <button id="btn-rec" class="w-16 h-16 rounded-full bg-red-600 hover:bg-red-500 border-4 border-white/85 shadow-xl flex items-center justify-center text-white font-bold text-xs mono active:scale-95 transition">
         REC
       </button>
-      <button id="btn-reset" class="glass px-3.5 py-2.5 rounded-full text-xs font-semibold text-slate-200 hover:bg-white/10 transition shadow-lg">
+      <button id="btn-reset" class="glass px-3 py-2.5 rounded-full text-xs font-semibold text-slate-200 hover:bg-white/10 transition shadow-lg">
         รีเซ็ตมุม
       </button>
     </div>
@@ -209,7 +226,7 @@
     <div class="glass rounded-2xl p-4 w-full max-w-md flex flex-col gap-3 shadow-2xl">
       <div class="flex items-center justify-between">
         <div class="text-sm font-bold text-white">บันทึกวิดีโอสำเร็จ</div>
-        <span class="text-[11px] mono text-sky-300">.webm</span>
+        <span id="preview-ext-badge" class="text-[11px] mono text-sky-300">.webm</span>
       </div>
       <video id="preview-video" controls playsinline class="w-full rounded-xl bg-black max-h-80"></video>
       <div class="flex gap-2">
@@ -229,13 +246,40 @@
       'use strict';
 
       // ============================================================
-      // 1. STATE
+      // 1. STATE & RANDOM QUESTION BANK
       // ============================================================
       let currentMission = 0; // 0: Horizon, 1: Equatorial, 2: Sun Path
       let facingMode = 'user'; // Default front camera for hand remote
       let stream = null;
       let gestureEnabled = true;
       let az = 135, alt = 40, ra = 6, dec = 20, season = 'equinox';
+      let activeQuestion = '';
+      let activeExt = 'webm';
+
+      // Thai question bank (5 varied challenges per mission)
+      const QUESTION_BANK = {
+        0: [
+          { text: 'ชี้ดาวที่ Azimuth 90°, Altitude 30° แล้วอธิบายว่าเริ่มวัดมุมทั้งสองจากจุดใด', az: 90, alt: 30 },
+          { text: 'ชี้ดาวที่ Azimuth 225°, Altitude 45° และบอกทิศหลักที่ใกล้ที่สุด', az: 225, alt: 45 },
+          { text: 'ชี้จุดจอมฟ้า (Zenith) และอธิบายว่ามีค่า Altitude กี่องศา ทำไมไม่ระบุ Azimuth?', az: 0, alt: 90 },
+          { text: 'ชี้ดาวที่ Azimuth 315°, Altitude 20° พร้อมสาธิตการวัดมุมทิศตามเข็มนาฬิกาจากทิศเหนือ', az: 315, alt: 20 },
+          { text: 'เปรียบเทียบมุมเงย 15° กับ 75° ว่าดาวดวงใดอยู่ใกล้เส้นขอบฟ้ามากกว่ากัน', az: 180, alt: 15 },
+        ],
+        1: [
+          { text: 'อธิบายว่าทำไมพิกัดศูนย์สูตร (RA/Dec) จึงไม่เปลี่ยนตามเวลาและสถานที่ของผู้สังเกต', ra: 6, dec: 20 },
+          { text: 'ชี้ดาวที่ RA 6.0h, Dec +23° และอธิบายว่าเครื่องหมาย + หมายถึงซีกฟ้าใด', ra: 6, dec: 23 },
+          { text: 'ชี้ตำแหน่งที่มี Dec -40° และอธิบายว่าดาวดวงนี้มองเห็นจากประเทศไทยยากหรือง่ายอย่างไร', ra: 12, dec: -40 },
+          { text: 'อธิบายจุดวสันตวิษุวัต (RA 0h, Dec 0°) ว่าใช้เป็นจุดเริ่มต้นวัดค่าอะไร', ra: 0, dec: 0 },
+          { text: 'เปรียบเทียบหน่วยของ RA (ชั่วโมง/นาที) กับ Dec (องศา) และบอกขั้วฟ้าเหนือ Dec เท่าไร', ra: 18, dec: 90 },
+        ],
+        2: [
+          { text: 'อธิบายจุดขึ้นและตกของดวงอาทิตย์ในวันครีษมายัน (21 มิ.ย.) ว่าค่อนไปทางทิศใด', season: 'summer' },
+          { text: 'อธิบายจุดขึ้นและตกของดวงอาทิตย์ในวันเหมายัน (22 ธ.ค.) ว่าค่อนไปทางทิศใด', season: 'winter' },
+          { text: 'ในวันวิษุวัต (21 มี.ค. / 23 ก.ย.) ดวงอาทิตย์ขึ้นและตกที่ทิศใดพอดี และกลางวันยาวเท่าไร?', season: 'equinox' },
+          { text: 'เปรียบเทียบความยาวช่วงกลางวันระหว่างครีษมายันกับเหมายันในซีกโลกเหนือ', season: 'summer' },
+          { text: 'อธิบายว่าเส้นทางการขึ้น-ตกของดวงดาวเอียงทำมุมกับเส้นขอบฟ้าไทย (~14°N) ประมาณกี่องศา', season: 'equinox' },
+        ]
+      };
 
       // DOM elements
       const videoEl = document.getElementById('video-bg');
@@ -248,39 +292,60 @@
       const gestureRing = document.getElementById('gesture-ring');
       const ringProgress = document.getElementById('ring-progress');
       const ringLabel = document.getElementById('ring-label');
+      const questionCard = document.getElementById('question-card');
+      const questionTextEl = document.getElementById('question-text');
+
+      function pickRandomQuestion() {
+        const list = QUESTION_BANK[currentMission];
+        const q = list[Math.floor(Math.random() * list.length)];
+        activeQuestion = q.text;
+        questionTextEl.textContent = activeQuestion;
+        questionCard.classList.remove('hidden');
+
+        // Auto-apply target 3D parameters for the chosen question
+        if (currentMission === 0 && q.az !== undefined) {
+          az = q.az; alt = q.alt;
+          document.getElementById('in-az').value = az;
+          document.getElementById('in-alt').value = alt;
+          document.getElementById('val-az').textContent = `${az}°`;
+          document.getElementById('val-alt').textContent = `${alt}°`;
+        } else if (currentMission === 1 && q.ra !== undefined) {
+          ra = q.ra; dec = q.dec;
+          document.getElementById('in-ra').value = ra;
+          document.getElementById('in-dec').value = dec;
+          document.getElementById('val-ra').textContent = `${ra.toFixed(1)}h`;
+          document.getElementById('val-dec').textContent = `${dec >= 0 ? '+' : ''}${dec}°`;
+        } else if (currentMission === 2 && q.season) {
+          season = q.season;
+          document.querySelectorAll('.s-btn').forEach(x => {
+            x.className = x.dataset.s === season
+              ? 's-btn bg-amber-500/30 border border-amber-400 text-amber-100 py-1.5 rounded-lg transition'
+              : 's-btn bg-slate-800/70 border border-slate-600 text-slate-300 py-1.5 rounded-lg transition';
+          });
+        }
+        updateMissionGeometry();
+      }
 
       // ============================================================
-      // 2. CAMERA & GRACEFUL STARRY FALLBACK
+      // 2. LIVE CAMERA (Front/Rear with Starry Fallback)
       // ============================================================
       async function startCamera() {
-        if (stream) {
-          stream.getTracks().forEach(t => t.stop());
-          stream = null;
-        }
+        if (stream) stream.getTracks().forEach(t => t.stop());
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          return; // Keep starry-night CSS gradient fallback
+          videoEl.style.background = 'radial-gradient(circle at 50% 40%, #101b3d, #060918 75%)';
+          return;
         }
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
-            audio: true,
+            audio: true
           });
           videoEl.srcObject = stream;
           videoEl.classList.toggle('mirror', facingMode === 'user');
           handCanvas.classList.toggle('mirror', facingMode === 'user');
-        } catch (err) {
-          // Try video-only if mic permission is denied
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({
-              video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
-              audio: false,
-            });
-            videoEl.srcObject = stream;
-            videoEl.classList.toggle('mirror', facingMode === 'user');
-            handCanvas.classList.toggle('mirror', facingMode === 'user');
-          } catch (e2) {
-            console.warn('Camera unavailable, using starry-night fallback:', e2);
-          }
+        } catch (e) {
+          console.warn('Camera fallback:', e);
+          videoEl.style.background = 'radial-gradient(circle at 50% 40%, #101b3d, #060918 75%)';
         }
       }
 
@@ -290,19 +355,14 @@
       });
 
       // ============================================================
-      // 3. THREE.JS TRANSPARENT CELESTIAL SPHERE
+      // 3. THREE.JS 3D CELESTIAL SPHERE SCENE
       // ============================================================
       const scene = new THREE.Scene();
       const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 100);
       camera.position.set(0, 1.4, 5.2);
       camera.lookAt(0, 0.2, 0);
 
-      const renderer = new THREE.WebGLRenderer({
-        canvas: glCanvas,
-        alpha: true,
-        antialias: true,
-        preserveDrawingBuffer: true, // Needed for composite recording
-      });
+      const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
       renderer.setSize(window.innerWidth, window.innerHeight);
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
@@ -310,82 +370,36 @@
       scene.add(sphereGroup);
 
       const R = 1.9;
-
-      // Wireframe celestial sphere
       sphereGroup.add(new THREE.Mesh(
         new THREE.SphereGeometry(R, 24, 16),
         new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.16 })
       ));
 
-      // Horizon disc
-      const horizonDisc = new THREE.Mesh(
+      const horizon = new THREE.Mesh(
         new THREE.CircleGeometry(R, 64),
         new THREE.MeshBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.12, side: THREE.DoubleSide })
       );
-      horizonDisc.rotation.x = -Math.PI / 2;
-      sphereGroup.add(horizonDisc);
+      horizon.rotation.x = -Math.PI / 2;
+      sphereGroup.add(horizon);
 
-      // Horizon ring
-      const horizonRing = new THREE.Mesh(
+      const ringMesh = new THREE.Mesh(
         new THREE.RingGeometry(R - 0.03, R + 0.03, 64),
         new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })
       );
-      horizonRing.rotation.x = -Math.PI / 2;
-      sphereGroup.add(horizonRing);
+      ringMesh.rotation.x = -Math.PI / 2;
+      sphereGroup.add(ringMesh);
 
-      // Helper: create crisp 2D canvas sprite label
-      function makeLabel(text, color = '#38bdf8') {
-        const c = document.createElement('canvas');
-        c.width = 128;
-        c.height = 64;
-        const ctx = c.getContext('2d');
-        ctx.font = 'bold 34px "JetBrains Mono", sans-serif';
-        ctx.fillStyle = color;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(text, 64, 32);
-        const sp = new THREE.Sprite(new THREE.SpriteMaterial({
-          map: new THREE.CanvasTexture(c),
-          transparent: true,
-        }));
-        sp.scale.set(0.65, 0.32, 1);
-        return sp;
-      }
-
-      // Cardinal directions & Zenith sprites
-      const lblN = makeLabel('N', '#f87171'); lblN.position.set(0, 0.15, -R - 0.15);
-      const lblS = makeLabel('S', '#94a3b8'); lblS.position.set(0, 0.15, R + 0.15);
-      const lblE = makeLabel('E', '#fbbf24'); lblE.position.set(R + 0.15, 0.15, 0);
-      const lblW = makeLabel('W', '#94a3b8'); lblW.position.set(-R - 0.15, 0.15, 0);
-      const lblZ = makeLabel('Z', '#4ade80'); lblZ.position.set(0, R + 0.18, 0);
-      sphereGroup.add(lblN, lblS, lblE, lblW, lblZ);
-
-      // Mission groups
       const gHorizon = new THREE.Group();
       const gEq = new THREE.Group();
       const gSun = new THREE.Group();
       sphereGroup.add(gHorizon, gEq, gSun);
 
-      // Mission 1: Horizontal coordinates (yellow star, ray line, green zenith line)
       const starMesh = new THREE.Mesh(
         new THREE.SphereGeometry(0.11, 20, 20),
         new THREE.MeshBasicMaterial({ color: 0xfef08a })
       );
       gHorizon.add(starMesh);
 
-      const zenithLine = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, R, 0)]),
-        new THREE.LineBasicMaterial({ color: 0x4ade80 })
-      );
-      gHorizon.add(zenithLine);
-
-      const starRay = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 1, 1)]),
-        new THREE.LineBasicMaterial({ color: 0xfacc15 })
-      );
-      gHorizon.add(starRay);
-
-      // Mission 2: Equatorial coordinates (tilted ~14°N plane + pink star)
       const eqStar = new THREE.Mesh(
         new THREE.SphereGeometry(0.11, 20, 20),
         new THREE.MeshBasicMaterial({ color: 0xf472b6 })
@@ -399,7 +413,17 @@
       eqRing.rotation.x = Math.PI / 2 - THREE.MathUtils.degToRad(14);
       gEq.add(eqRing);
 
-      // Mission 3: Sun path arc + animated sun ball
+      gHorizon.add(new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, R, 0)]),
+        new THREE.LineBasicMaterial({ color: 0x4ade80 })
+      ));
+
+      const starRay = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 1, 1)]),
+        new THREE.LineBasicMaterial({ color: 0xfacc15 })
+      );
+      gHorizon.add(starRay);
+
       const sunArcGroup = new THREE.Group();
       gSun.add(sunArcGroup);
       const sunBall = new THREE.Mesh(
@@ -408,12 +432,32 @@
       );
       gSun.add(sunBall);
 
+      function makeLabel(text, color = '#38bdf8') {
+        const c = document.createElement('canvas');
+        c.width = 128; c.height = 64;
+        const ctx = c.getContext('2d');
+        ctx.font = 'bold 34px "JetBrains Mono", sans-serif';
+        ctx.fillStyle = color;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, 64, 32);
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true }));
+        sp.scale.set(0.65, 0.32, 1);
+        return sp;
+      }
+      const lblN = makeLabel('N', '#f87171'); lblN.position.set(0, 0.15, -R - 0.15);
+      const lblS = makeLabel('S', '#94a3b8'); lblS.position.set(0, 0.15, R + 0.15);
+      const lblE = makeLabel('E', '#fbbf24'); lblE.position.set(R + 0.15, 0.15, 0);
+      const lblW = makeLabel('W', '#94a3b8'); lblW.position.set(-R - 0.15, 0.15, 0);
+      const lblZ = makeLabel('Z', '#4ade80'); lblZ.position.set(0, R + 0.18, 0);
+      sphereGroup.add(lblN, lblS, lblE, lblW, lblZ);
+
       function updateMissionGeometry() {
         gHorizon.visible = currentMission === 0;
         gEq.visible = currentMission === 1;
         gSun.visible = currentMission === 2;
 
-        // Mission 1: Az / Alt
+        // Mission 0: Horizontal
         const azR = THREE.MathUtils.degToRad(az);
         const altR = THREE.MathUtils.degToRad(alt);
         const x = R * Math.cos(altR) * Math.sin(azR);
@@ -422,49 +466,35 @@
         starMesh.position.set(x, y, z);
         starRay.geometry.setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(x, y, z)]);
 
-        // Mission 2: RA / Dec
+        // Mission 1: Equatorial
         const raR = THREE.MathUtils.degToRad(ra * 15);
         const decR = THREE.MathUtils.degToRad(dec);
-        const ex = R * Math.cos(decR) * Math.cos(raR);
-        const ey = R * Math.sin(decR);
-        const ez = R * Math.cos(decR) * Math.sin(raR);
-        eqStar.position.set(ex, ey, ez);
+        eqStar.position.set(
+          R * Math.cos(decR) * Math.cos(raR),
+          R * Math.sin(decR),
+          R * Math.cos(decR) * Math.sin(raR)
+        );
 
-        // Mission 3: Solar Arc
-        while (sunArcGroup.children.length > 0) {
-          const obj = sunArcGroup.children.pop();
-          if (obj.geometry) obj.geometry.dispose();
-          if (obj.material) obj.material.dispose();
-        }
+        // Mission 2: Sun Path
+        while (sunArcGroup.children.length) sunArcGroup.remove(sunArcGroup.children[0]);
         const tiltShift = season === 'summer' ? 0.55 : season === 'winter' ? -0.55 : 0;
         const pts = [];
-        for (let i = 0; i <= 48; i++) {
-          const a = (i / 48) * Math.PI;
-          pts.push(new THREE.Vector3(
-            Math.cos(a) * R,
-            Math.sin(a) * (R * 0.92),
-            tiltShift - Math.sin(a) * 0.35
-          ));
+        for (let i = 0; i <= 40; i++) {
+          const a = (i / 40) * Math.PI;
+          pts.push(new THREE.Vector3(Math.cos(a) * R, Math.sin(a) * (R * 0.92), tiltShift - Math.sin(a) * 0.35));
         }
-        const arcColor = season === 'summer' ? 0xfb923c : season === 'winter' ? 0x60a5fa : 0xfacc15;
         sunArcGroup.add(new THREE.Line(
           new THREE.BufferGeometry().setFromPoints(pts),
-          new THREE.LineBasicMaterial({ color: arcColor })
+          new THREE.LineBasicMaterial({ color: season === 'summer' ? 0xfb923c : season === 'winter' ? 0x60a5fa : 0xfacc15 })
         ));
 
-        // HUD text
-        const names = [
-          'ระบบพิกัดขอบฟ้า (Az / Alt)',
-          'ระบบพิกัดศูนย์สูตร (RA / Dec)',
-          'เส้นทางการขึ้น-ตกดวงอาทิตย์',
-        ];
+        // Readout HUD
+        const names = ['ระบบพิกัดขอบฟ้า (Az / Alt)', 'ระบบพิกัดศูนย์สูตร (RA / Dec)', 'เส้นทางการขึ้น-ตกดวงอาทิตย์'];
         missionBadge.textContent = `MISSION ${currentMission + 1} / 3`;
         missionTitle.textContent = names[currentMission];
-        if (currentMission === 0) {
-          missionReadout.textContent = `Az: ${az}° | Alt: ${alt}°`;
-        } else if (currentMission === 1) {
-          missionReadout.textContent = `RA: ${ra.toFixed(1)}h | Dec: ${dec >= 0 ? '+' : ''}${dec}°`;
-        } else {
+        if (currentMission === 0) missionReadout.textContent = `Az: ${az}° | Alt: ${alt}°`;
+        if (currentMission === 1) missionReadout.textContent = `RA: ${ra.toFixed(1)}h | Dec: ${dec >= 0 ? '+' : ''}${dec}°`;
+        if (currentMission === 2) {
           const sTxt = season === 'summer' ? 'ครีษมายัน (+23.5°)' : season === 'winter' ? 'เหมายัน (-23.5°)' : 'วิษุวัต (0°)';
           missionReadout.textContent = `ละติจูด ~14°N | ${sTxt}`;
         }
@@ -540,6 +570,12 @@
 
       document.getElementById('btn-reset').addEventListener('click', () => {
         sphereGroup.rotation.set(0, 0, 0);
+        camera.position.z = 5.2;
+      });
+      document.getElementById('btn-random-q').addEventListener('click', pickRandomQuestion);
+      document.getElementById('btn-close-q').addEventListener('click', () => {
+        questionCard.classList.add('hidden');
+        activeQuestion = '';
       });
       document.getElementById('btn-toggle-ui').addEventListener('click', () => {
         const d = document.getElementById('drawer');
@@ -548,7 +584,7 @@
       });
 
       // ============================================================
-      // 4. COMPOSITE VIDEO RECORDER (Camera + 3D + Audio + Watermark)
+      // 4. COMPOSITE VIDEO RECORDER (Auto MP4/WebM + Audio + Watermark)
       // ============================================================
       let mediaRecorder = null;
       let recordedChunks = [];
@@ -560,11 +596,19 @@
       const cctx = compCanvas.getContext('2d');
 
       function getSupportedMime() {
-        const types = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+        const types = [
+          { mime: 'video/mp4;codecs=avc1,mp4a.40.2', ext: 'mp4' },
+          { mime: 'video/mp4', ext: 'mp4' },
+          { mime: 'video/webm;codecs=vp9,opus', ext: 'webm' },
+          { mime: 'video/webm;codecs=vp8,opus', ext: 'webm' },
+          { mime: 'video/webm', ext: 'webm' },
+        ];
         for (const t of types) {
-          if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t)) return t;
+          if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t.mime)) {
+            return t;
+          }
         }
-        return '';
+        return { mime: '', ext: 'webm' };
       }
 
       function toggleRecording() {
@@ -581,9 +625,10 @@
           if (audioTrack) compStream.addTrack(audioTrack);
         }
         recordedChunks = [];
-        const mimeType = getSupportedMime();
+        const chosen = getSupportedMime();
+        activeExt = chosen.ext;
         try {
-          mediaRecorder = new MediaRecorder(compStream, mimeType ? { mimeType } : undefined);
+          mediaRecorder = new MediaRecorder(compStream, chosen.mime ? { mimeType: chosen.mime } : undefined);
         } catch (err) {
           console.warn('MediaRecorder error:', err);
           return;
@@ -593,10 +638,13 @@
           if (e.data && e.data.size > 0) recordedChunks.push(e.data);
         };
         mediaRecorder.onstop = () => {
-          const blob = new Blob(recordedChunks, { type: mimeType || 'video/webm' });
+          const blob = new Blob(recordedChunks, { type: chosen.mime || 'video/webm' });
           const url = URL.createObjectURL(blob);
           document.getElementById('preview-video').src = url;
-          document.getElementById('btn-download').href = url;
+          const dl = document.getElementById('btn-download');
+          dl.href = url;
+          dl.download = `astronomy_ar_m${currentMission + 1}.${activeExt}`;
+          document.getElementById('preview-ext-badge').textContent = `.${activeExt}`;
           document.getElementById('preview-modal').classList.remove('hidden');
         };
 
@@ -630,7 +678,7 @@
       });
 
       // ============================================================
-      // 5. MEDIAPIPE HANDS GESTURE REMOTE
+      // 5. MEDIAPIPE HANDS GESTURE REMOTE (maxNumHands: 2)
       // ============================================================
       let hands = null;
       let isProcessingHand = false;
@@ -640,7 +688,7 @@
             locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1646424915/${file}`,
           });
           hands.setOptions({
-            maxNumHands: 1,
+            maxNumHands: 2, // Enable 2-hand zoom
             modelComplexity: 0, // fast for mobile
             minDetectionConfidence: 0.65,
             minTrackingConfidence: 0.6,
@@ -654,9 +702,16 @@
       let holdStart = 0;
       let cooldownUntil = 0;
       let prevFist = null;
+      let prevPinch = null;
+      let prevTwoHandDist = null;
+      let seasonAccum = 0;
 
       function isFingerExtended(lm, tip, pip) {
         return lm[tip].y < lm[pip].y;
+      }
+
+      function dist2D(a, b) {
+        return Math.hypot(a.x - b.x, a.y - b.y);
       }
 
       if (hands) {
@@ -669,25 +724,93 @@
             gestureRing.style.display = 'none';
             holdAction = null;
             prevFist = null;
+            prevPinch = null;
+            prevTwoHandDist = null;
             return;
           }
 
-          const lm = res.multiHandLandmarks[0];
-          // Draw fingertip dots
-          hctx.fillStyle = 'rgba(56, 189, 248, 0.85)';
-          [4, 8, 12, 16, 20].forEach(i => {
-            hctx.beginPath();
-            hctx.arc(lm[i].x * handCanvas.width, lm[i].y * handCanvas.height, 6, 0, Math.PI * 2);
-            hctx.fill();
-          });
+          // Hide fingertip sensor dots during recording
+          if (!isRecording) {
+            hctx.fillStyle = 'rgba(56, 189, 248, 0.85)';
+            res.multiHandLandmarks.forEach(handLm => {
+              [4, 8, 12, 16, 20].forEach(i => {
+                hctx.beginPath();
+                hctx.arc(handLm[i].x * handCanvas.width, handLm[i].y * handCanvas.height, 6, 0, Math.PI * 2);
+                hctx.fill();
+              });
+            });
+          }
 
+          // TWO HANDS -> Zoom camera in / out
+          if (res.multiHandLandmarks.length === 2) {
+            gestureRing.style.display = 'none';
+            holdAction = null; prevFist = null; prevPinch = null;
+            const d = dist2D(res.multiHandLandmarks[0][9], res.multiHandLandmarks[1][9]);
+            if (prevTwoHandDist !== null) {
+              const delta = d - prevTwoHandDist;
+              camera.position.z = Math.max(3.0, Math.min(9.5, camera.position.z - delta * 10));
+            }
+            prevTwoHandDist = d;
+            return;
+          } else {
+            prevTwoHandDist = null;
+          }
+
+          const lm = res.multiHandLandmarks[0];
           const idx = isFingerExtended(lm, 8, 6);
           const mid = isFingerExtended(lm, 12, 10);
           const ring = isFingerExtended(lm, 16, 14);
           const pinky = isFingerExtended(lm, 20, 18);
           const count = (idx ? 1 : 0) + (mid ? 1 : 0) + (ring ? 1 : 0) + (pinky ? 1 : 0);
+          const pinchDist = dist2D(lm[4], lm[8]);
 
           const now = Date.now();
+
+          // PINCH (thumb + index close) -> Adjust current mission angle / season
+          if (pinchDist < 0.055 && !ring && !pinky) {
+            gestureRing.style.display = 'none';
+            holdAction = null; prevFist = null;
+            const cx = lm[8].x, cy = lm[8].y;
+            if (prevPinch) {
+              const dx = (cx - prevPinch.x) * (facingMode === 'user' ? -1 : 1);
+              const dy = prevPinch.y - cy; // up = positive
+              if (currentMission === 0) {
+                az = (Math.round(az + dx * 260) + 360) % 360;
+                alt = Math.max(0, Math.min(90, Math.round(alt + dy * 140)));
+                document.getElementById('in-az').value = az;
+                document.getElementById('in-alt').value = alt;
+                document.getElementById('val-az').textContent = `${az}°`;
+                document.getElementById('val-alt').textContent = `${alt}°`;
+                updateMissionGeometry();
+              } else if (currentMission === 1) {
+                ra = Math.max(0, Math.min(24, +(ra + dx * 18).toFixed(1)));
+                dec = Math.max(-90, Math.min(90, Math.round(dec + dy * 180)));
+                document.getElementById('in-ra').value = ra;
+                document.getElementById('in-dec').value = dec;
+                document.getElementById('val-ra').textContent = `${ra.toFixed(1)}h`;
+                document.getElementById('val-dec').textContent = `${dec >= 0 ? '+' : ''}${dec}°`;
+                updateMissionGeometry();
+              } else if (currentMission === 2) {
+                seasonAccum += dx;
+                if (Math.abs(seasonAccum) > 0.14) {
+                  const order = ['winter', 'equinox', 'summer'];
+                  const nextIdx = (order.indexOf(season) + (seasonAccum > 0 ? 1 : 2)) % 3;
+                  season = order[nextIdx];
+                  seasonAccum = 0;
+                  document.querySelectorAll('.s-btn').forEach(x => {
+                    x.className = x.dataset.s === season
+                      ? 's-btn bg-amber-500/30 border border-amber-400 text-amber-100 py-1.5 rounded-lg transition'
+                      : 's-btn bg-slate-800/70 border border-slate-600 text-slate-300 py-1.5 rounded-lg transition';
+                  });
+                  updateMissionGeometry();
+                }
+              }
+            }
+            prevPinch = { x: cx, y: cy };
+            return;
+          } else {
+            prevPinch = null;
+          }
 
           // Closed fist -> Rotate 3D sphere
           if (count === 0) {
@@ -813,13 +936,30 @@
 
           // HUD Watermark
           cctx.fillStyle = 'rgba(6, 9, 24, 0.72)';
-          cctx.fillRect(20, 20, 420, 68);
+          cctx.fillRect(20, 20, 440, 68);
           cctx.fillStyle = '#38bdf8';
           cctx.font = 'bold 20px "JetBrains Mono", sans-serif';
           cctx.fillText(`${missionBadge.textContent} | ${missionReadout.textContent}`, 34, 48);
           cctx.fillStyle = '#ffffff';
           cctx.font = 'bold 22px "Noto Sans Thai", sans-serif';
           cctx.fillText(missionTitle.textContent, 34, 76);
+
+          // Burn active random question onto video bottom if present
+          if (activeQuestion) {
+            cctx.fillStyle = 'rgba(6, 9, 24, 0.8)';
+            cctx.fillRect(20, h - 110, w - 40, 88);
+            cctx.fillStyle = '#fbbf24';
+            cctx.font = 'bold 18px "Noto Sans Thai", sans-serif';
+            cctx.fillText('🎯 โจทย์ที่กำลังตอบ:', 36, h - 78);
+            cctx.fillStyle = '#f8fafc';
+            cctx.font = '19px "Noto Sans Thai", sans-serif';
+            // Simple 2-line wrap
+            const maxChars = 40;
+            const line1 = activeQuestion.slice(0, maxChars);
+            const line2 = activeQuestion.slice(maxChars, maxChars * 2);
+            cctx.fillText(line1, 36, h - 50);
+            if (line2) cctx.fillText(line2, 36, h - 26);
+          }
         }
       }
 
